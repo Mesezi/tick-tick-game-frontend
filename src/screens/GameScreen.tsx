@@ -280,11 +280,9 @@ export function GameScreen() {
 
         {/* Circular chalk timer */}
         <div className="flex justify-end">
-          <div className="relative h-16 w-16 shrink-0">
+          <div className="relative h-16 w-16 shrink-0 flex items-center justify-center">
             <svg
-              className="absolute inset-0 block"
-              width="64"
-              height="64"
+              className="absolute inset-0 block h-full w-full"
               viewBox="0 0 64 64"
               aria-hidden="true"
               style={{ transform: 'rotate(-90deg)' }}
@@ -300,7 +298,7 @@ export function GameScreen() {
               />
             </svg>
             <span
-              className="absolute inset-0 flex items-center justify-center font-display text-[20px] leading-none tabular-nums"
+              className=" z-10 inset-0 flex items-center justify-center font-display text-[20px] leading-none tabular-nums"
               style={{ color: timerColor, transition: 'color 0.3s ease' }}
             >
               {timer}
