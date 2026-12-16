@@ -24,3 +24,10 @@ jobs:
         continue-on-error: true
       # - run: npm test
       - run: npm run build
+      - name: Deploy to Vercel
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          test -n "$VERCEL_DEPLOY_HOOK" || { echo "VERCEL_DEPLOY_HOOK secret is not configured"; exit 1; }
+          curl --fail --show-error --silent --request POST "$VERCEL_DEPLOY_HOOK"
