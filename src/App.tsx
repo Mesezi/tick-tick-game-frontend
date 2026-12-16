@@ -317,7 +317,8 @@ function App() {
   ]);
 
   const activeScreen = deriveScreen({ session, room, round, matchResults, hasPassedLanding });
-  const showNavigation = (activeScreen !== 'landing' || dockTab !== 'play') && activeScreen !== 'game';
+  const isGameLive = activeScreen === 'game' || room?.status === 'in_progress';
+  const showNavigation = (activeScreen !== 'landing' || dockTab !== 'play') && !isGameLive;
   const isBackNavigation = activeScreen === 'avatar-setup' || activeScreen === 'room-lobby';
   const showConnectionProblem = connectionStatus !== 'connected' && !isBooting;
   const connectionLabel = connectionStatus === 'degraded'
@@ -573,7 +574,8 @@ function App() {
                 className="min-h-0 flex-1 overflow-y-auto flex flex-col scrollbar-mobile-hidden"
               >
                 <ErrorBoundary>
-                  {dockTab === 'friends' ? <FriendsScreen onRequestCountChange={setFriendRequestCount} />
+                  {isGameLive || activeScreen === 'match-summary' ? <ScreenRouter />
+                    : dockTab === 'friends' ? <FriendsScreen onRequestCountChange={setFriendRequestCount} />
                     : dockTab === 'notifications' ? <NotificationsScreen onJoinedRoom={() => setDockTab('play')} />
                     : dockTab === 'board' ? <LeaderboardScreen />
                       : dockTab === 'profile' ? <ProfileOverlay onClose={() => setDockTab('play')} />
@@ -584,7 +586,7 @@ function App() {
           </AnimatePresence>
         )}
 
-        {!isBooting && !blockGameForNetwork && activeScreen !== 'avatar-setup' && activeScreen !== 'save-progress' && activeScreen !== 'game' && activeScreen !== 'room-lobby' && (
+        {!isBooting && !blockGameForNetwork && !isGameLive && activeScreen !== 'avatar-setup' && activeScreen !== 'save-progress' && activeScreen !== 'room-lobby' && (
           <BottomDock
             active={dockTab}
             inMatch={room?.status === 'in_progress'}
