@@ -43,7 +43,6 @@ Generate a UUID on first app launch, persist it locally (localStorage/AsyncStora
 ```
 POST /api/auth/google
 Content-Type: application/json
-Authorization: Bearer <guest_token>  // Include only when linking Google to the current guest
 
 {
   "code": "<google_authorization_code>"
@@ -65,9 +64,7 @@ Authorization: Bearer <guest_token>  // Include only when linking Google to the 
 }
 ```
 
-Frontend must handle the Google OAuth consent flow and pass the resulting authorization code. Omit the
-Authorization header for a normal Google sign-in; include the current guest token only when the user
-chooses an explicit account-link action.
+Frontend must handle the Google OAuth consent flow and pass the resulting authorization code.
 
 ### Get Current User
 
@@ -125,7 +122,7 @@ Content-Type: application/json
 
 {
   "categoryPackId": "clx...",
-  "roundDuration": 60,       // 30–120 seconds
+  "roundDuration": 60,       // choose 60, 90, or 120 seconds (default 90)
   "totalRounds": 5,          // 1–10 rounds
   "displayName": "PlayerName" // 1–30 chars
 }
@@ -198,6 +195,8 @@ socket.on("connect_error", (err) => {
 | `answer-submit` | `{ roomCode: "ABC123", category: "Food", answer: "Nkwobi" }` | During active round |
 | `stop-round` | `{ roomCode: "ABC123" }` | Player finished early, triggers grace timer |
 | `time-sync` | `{ roomCode: "ABC123" }` | Request server time for clock drift correction |
+| `contest-answer` | `{ roomCode, roundNumber, category, proposedSeverity }` | Contest your own AI-judged answer; one contest per player per round |
+| `vote-answer-contest` | `{ roomCode, contestId, agree }` | Cast one agree/disagree vote on another player's contest |
 
 ### Server → Client Events
 
@@ -207,19 +206,45 @@ socket.on("connect_error", (err) => {
 | `player-connected` | `{ playerId, displayName }` | Someone joined the room |
 | `player-disconnected` | `{ playerId, displayName }` | Someone lost connection |
 | `player-reconnected` | `{ playerId, displayName }` | Someone came back |
+| `global-online-user-count` | `{ count }` | Number of distinct authenticated users currently connected across the site; broadcast to all sockets after connect/disconnect |
 | `player-eliminated` | `{ playerId, displayName }` | Player missed reconnect window |
 | `round-start` | `{ roundNumber, letter, categories, endTimestamp }` | New round begins |
 | `answer-ack` | `{ category, timestamp }` | Server confirmed your answer was saved |
-| `grace-started` | `{ triggeredBy: { playerId, displayName }, graceEndTimestamp }` | Someone hit stop, 10s grace |
+| `grace-started` | `{ triggeredBy: { playerId, displayName }, graceEndTimestamp }` | Someone hit stop; grace lasts up to 15s, limited by the round time remaining |
 | `round-locked` | `{ roundNumber }` | No more submissions accepted |
-| `round-results` | Full scoring breakdown (see below) | Round scoring complete |
+| `round-validation-status` | `{ roomCode, roundNumber, status, attempt, message }` | AI validation is running or retrying; keep showing the scoring state |
+| `round-results` | Provisional scoring breakdown, including `summaryEndTimestamp` and `isFinal: false` | Results appear immediately; scores may change during the contest window |
+| `round-contest-voting-started` | `{ roundNumber, summaryEndTimestamp }` | Contest submissions closed; the 120-second voting phase started |
+| `answer-contest-updated` | Contest details, proposed severity, vote counts, and deadline | A contest was opened or received a vote |
+| `round-results-final` | Final scoring breakdown, including `summaryEndTimestamp` and `isFinal: true` | Contest window closed; final scores are applied before the next round |
 | `match-summary` | Final results with podium | All rounds done |
 | `room-closed` | `{ roomCode }` | Room lifecycle ended |
-| `scores-updated` | Same shape as round-results | AI re-evaluation corrected scores |
 | `state-transition` | `{ from, to, metadata }` | Room state machine changed |
 | `time-sync-response` | `{ serverTime }` | Server UTC timestamp (ms) |
 | `error` | `{ code, message, event? }` | Something went wrong |
 | `validation-error` | `{ event, errors }` | Payload validation failed |
+
+`round-validation-status.status` is either `"validating"` or `"retrying"`. The backend
+keeps the room in `ROUND_SCORING` and retries failed AI validation with increasing
+delays. Show the provisional results immediately when `round-results` arrives.
+
+The round summary starts with a **30-second contest submission window**. The initial
+`round-results` payload includes `contestSubmissionEndTimestamp` and
+`summaryPhase: "CONTEST_SUBMISSION"`. Players can contest one of their own answers
+during that phase; votes are not accepted yet. If one or more contests were submitted,
+`round-contest-voting-started` announces the next phase and its deadline, giving players
+a full **120 seconds to vote**. The current `summaryPhase` and
+`summaryEndTimestamp` are included in `round-results` snapshots on reconnect.
+Players can vote once on each contest, except the player who opened it. If more votes
+agree than disagree, the proposed severity is applied; ties and zero votes keep the AI
+verdict. Once every eligible player has voted on every contest, the server finalizes
+immediately; otherwise the 120-second deadline is the fallback. With no contests,
+results are finalized after the initial 30 seconds. Treat `round-results-final` as
+authoritative: apply its final scores and disable contest controls immediately without
+waiting for the countdown. The client countdown is display-only; the server decides when
+to close voting and start the next round.
+On join or reconnect during `ROUND_SUMMARY`, the server replays the current results and
+contests, including that player's vote state.
 
 ---
 
@@ -262,7 +287,7 @@ const { data } = await res.json();
 // data.packs = [{ id, name, description, categories }, ...]
 
 // 2. Host picks a pack, sets duration + rounds, enters display name
-// UI: Pack selector, slider for duration (30-120s), rounds (1-10), name input
+// UI: Pack selector, duration choices (60/90/120s), rounds (1-10), name input
 
 // 3. Create the room
 const createRes = await fetch("http://localhost:4000/api/rooms", {
@@ -407,15 +432,39 @@ socket.on("round-locked", ({ roundNumber }) => {
   showMessage("Time's up! Scoring...");
 });
 
-// 8. Wait for round-results to navigate to results screen
+// Keep showing a validation state while the backend retries AI validation.
+socket.on("round-validation-status", ({ roundNumber, status, attempt, message }) => {
+  if (roundNumber !== currentRound) return;
+  showMessage(status === "retrying"
+    ? `Validation unavailable; retrying (attempt ${attempt})...`
+    : message);
+});
+
+// 8. Show provisional results immediately; scores are final after the summary window.
 socket.on("round-results", (results) => {
+  clearValidationStatus();
   navigateToResults(results);
+  setSummaryPhase(results.summaryPhase);
+  startSummaryCountdown(results.summaryEndTimestamp - Date.now());
+});
+
+socket.on("round-contest-voting-started", ({ summaryEndTimestamp }) => {
+  setSummaryPhase("CONTEST_VOTING");
+  startSummaryCountdown(summaryEndTimestamp - Date.now());
+});
+
+socket.on("answer-contest-updated", (contest) => {
+  updateContestAndVoteCounts(contest);
+});
+
+socket.on("round-results-final", (results) => {
+  showFinalScores(results);
 });
 ```
 
 ### Screen 6: Round Results
 
-**Purpose:** Show scoring breakdown for 15 seconds
+**Purpose:** Show provisional scores and allow answer contests; finalize at the server deadline
 
 ```javascript
 // Received from "round-results" event:
@@ -427,7 +476,28 @@ socket.on("round-results", (results) => {
 // - Red: invalid (0 pts)
 // - Show severity badges: "exact", "minor typo", "major typo"
 
-// Auto-advance after 15s — listen for next event:
+// The player may challenge one of their own answers with a proposed verdict:
+socket.emit("contest-answer", {
+  roomCode: "ABC123",
+  roundNumber: results.roundNumber,
+  category: "Food",
+  proposedSeverity: "exact_match", // exact_match, minor_typo, or major_typo
+});
+
+// Other players vote once per contest:
+socket.emit("vote-answer-contest", {
+  roomCode: "ABC123",
+  contestId,
+  agree: true,
+});
+
+// A contest passes only when agreeVotes > disagreeVotes.
+// Ties and contests with no votes preserve the AI verdict.
+// The server advances at the latest summaryEndTimestamp; listen for:
+socket.on("round-results-final", (results) => {
+  showFinalScores(results);
+});
+
 socket.on("round-start", (payload) => {
   // Next round! Navigate back to Active Round screen
 });
@@ -436,11 +506,7 @@ socket.on("match-summary", (payload) => {
   // Game over! Navigate to Match Summary screen
 });
 
-// Also listen for score corrections (AI re-evaluated)
-socket.on("scores-updated", (updatedResults) => {
-  // Re-render the results table with corrected scores
-  // Show a "Scores updated" toast
-});
+// round-results is provisional; round-results-final contains the final scores.
 ```
 
 ### Screen 7: Match Summary (Game Over)
@@ -453,7 +519,7 @@ socket.on("scores-updated", (updatedResults) => {
 //   podium: [{ rank: 1, playerId, displayName, totalScore }, ...],  // top 3
 //   allPlayers: [{ playerId, displayName, totalScore }, ...],       // all ranked
 //   totalDuration: 300000,  // 5 min match
-//   shareCardUrl: "/api/rooms/ABC123/share-card"
+//   shareCardUrl: "/api/rooms/ABC123/share-card" // PNG share image in a 9:16 card layout with the game logo and winner details
 // }
 
 // UI: Show podium (1st, 2nd, 3rd), full leaderboard, "Share" button, "Play Again"
@@ -466,79 +532,6 @@ socket.on("room-closed", ({ roomCode }) => {
 ```
 
 ---
-
-### Share card endpoint contract
-
-The frontend requests completed match data as JSON and renders the PNG in the
-browser. The endpoint must return `Content-Type: application/json`; it must not
-return image bytes. Keep the existing route:
-
-```
-GET /api/rooms/:code/share-card
-Authorization: Bearer <token>
-Accept: application/json
-```
-
-The response uses a versioned card data object. `players` must be ordered by
-rank (best rank first); `rank` should be calculated by the server using the
-same tie rules as the match standings. `highlights` contains up to three
-highest-scoring validated answers across the match, ordered by answer score
-descending, then round number ascending to break ties. Each highlight includes
-its player, word, category, letter, round, and points. User
-and account IDs are intentionally omitted because they are not needed to render
-a public share image.
-
-```json
-{
-  "success": true,
-  "data": {
-    "schemaVersion": 2,
-    "roomCode": "ABC123",
-    "durationMs": 300000,
-    "roundsPlayed": 5,
-    "players": [
-      { "rank": 1, "displayName": "Ada", "totalScore": 142 },
-      { "rank": 2, "displayName": "Tunde", "totalScore": 128 },
-      { "rank": 3, "displayName": "Mina", "totalScore": 116 }
-    ],
-    "highlights": [
-      {
-        "rank": 1,
-        "playerName": "Ada",
-        "word": "Nkwobi",
-        "category": "Food",
-        "letter": "N",
-        "roundNumber": 2,
-        "score": 9
-      },
-      {
-        "rank": 2,
-        "playerName": "Tunde",
-        "word": "Nairobi",
-        "category": "Cities",
-        "letter": "N",
-        "roundNumber": 2,
-        "score": 8
-      },
-      {
-        "rank": 3,
-        "playerName": "Mina",
-        "word": "Ife",
-        "category": "Names",
-        "letter": "I",
-        "roundNumber": 4,
-        "score": 9
-      }
-    ]
-  }
-}
-```
-
-The frontend validates schema version 2, draws the Tick Tick card (including
-the top-scoring words) on a canvas, exports it as a PNG `Blob`, then uses the
-browser share API or downloads the file. If the card contract changes
-incompatibly, increment `schemaVersion` and update the frontend renderer with
-the backend change.
 
 ## 7. Complete Socket.io Event Lifecycle Diagram
 
@@ -577,7 +570,9 @@ HOST                          SERVER                        PLAYER 2
  |                               |                              |
  |<-- "round-results" ----------|--- "round-results" --------->|
  |                               |                              |
- |        ... 15 seconds hold ...|                              |
+ |      ... 30 seconds, then 120s voting if contested ...|       |
+ |<-- "round-results-final" ----|--- "round-results-final" ---->|
+ |                               |                              |
  |                               |                              |
  |<-- "round-start" (round 2) --|--- "round-start" ---------->|
  |        ... repeat ...         |                              |
@@ -616,11 +611,16 @@ HOST                          SERVER                        PLAYER 2
     categories: string[];
     endTimestamp: number | null;   // absolute UTC ms
     graceEndTimestamp: number | null;
+    summaryEndTimestamp: number | null; // absolute UTC ms; set during ROUND_SUMMARY
     isLocked: boolean;
   } | null;
   myAnswers: Record<string, string>;  // category → answer (restored on reconnect)
 }
 ```
+
+For the round-results payload, `summaryEndTimestamp` is the absolute UTC epoch
+millisecond deadline for the summary screen. The client may animate a countdown
+from it, but only the server advances the match.
 
 ### round-results
 
@@ -631,6 +631,7 @@ HOST                          SERVER                        PLAYER 2
   categories: string[];
   players: {
     playerId: string;
+    userId: string;
     displayName: string;
     roundScore: number;
     totalScore: number;
@@ -645,8 +646,43 @@ HOST                          SERVER                        PLAYER 2
       reason?: string;
     }[];
   }[];
+  isFinal: boolean;
+  summaryEndTimestamp: number;
+  contestSubmissionEndTimestamp: number;
+  summaryPhase: "CONTEST_SUBMISSION" | "CONTEST_VOTING" | "FINALIZED";
 }
 ```
+
+### answer-contest-updated
+
+```typescript
+{
+  contestId: string;
+  roundNumber: number;
+  playerId: string;
+  displayName: string;
+  category: string;
+  rawAnswer: string;
+  proposedSeverity: "exact_match" | "minor_typo" | "major_typo";
+  agreeVotes: number;
+  disagreeVotes: number;
+  status: "PENDING" | "ACCEPTED" | "REJECTED";
+  summaryEndTimestamp: number;
+  myVote?: boolean | "agree" | "disagree" | null; // Included for the receiving player when available
+}
+```
+
+`round-contest-voting-started` carries `{ roundNumber, summaryEndTimestamp }`.
+Use that server deadline for the 120-second voting countdown; the initial
+`round-results.summaryEndTimestamp` and `contestSubmissionEndTimestamp` define the
+30-second submission phase. Do not start voting unless
+`summaryPhase === "CONTEST_VOTING"`. The server emits `round-results-final` with
+`summaryPhase: "FINALIZED"` once the round is complete. A round with no contests
+skips voting and finalizes after the submission phase.
+
+The client should handle these contest-related `error` codes without enabling a
+rejected action: `VOTING_NOT_STARTED`, `CONTEST_WINDOW_CLOSED`,
+`CANNOT_VOTE_OWN_CONTEST`, and `ALREADY_VOTED`.
 
 ### match-summary
 
@@ -655,7 +691,7 @@ HOST                          SERVER                        PLAYER 2
   podium: { rank: number; playerId: string; displayName: string; totalScore: number }[];
   allPlayers: { playerId: string; displayName: string; totalScore: number }[];
   totalDuration: number;  // ms
-  shareCardUrl: string;
+  shareCardUrl: string;  // Public PNG at GET /api/rooms/:code/share-card (9:16 share card with logo)
 }
 ```
 
@@ -724,7 +760,7 @@ Socket.io handles transport-level reconnection automatically. On reconnect:
 - Room code: exactly 6 uppercase characters
 - Display name: 1–30 characters
 - Answer text: max 100 characters
-- Round duration: 30–120 seconds
+- Round duration: choose 60, 90, or 120 seconds (default 90)
 - Total rounds: 1–10
 - Max players per room: limited by category pack (typically 2–8)
 
@@ -741,7 +777,7 @@ Socket.io handles transport-level reconnection automatically. On reconnect:
 | Fallback (AI timeout) | 5 |
 | Invalid / wrong letter / empty | 0 |
 
-The AI judge understands Nigerian English, Pidgin, and local dialects. "Suya" for food starting with S is valid. Answers are normalized (lowercased, trimmed) before duplicate comparison.
+The AI judge understands Nigerian English, Pidgin, and local dialects. "Suya" for food starting with S is valid. Answers are normalized (lowercased, trimmed) before duplicate comparison. Duplicate scoring applies both when different players submit the same answer for the same category and when one player reuses the same answer across categories in a round; every affected answer scores 5 points and is marked `isDuplicate: true`.
 
 ---
 
@@ -764,3 +800,61 @@ VITE_GOOGLE_CLIENT_ID=<your-google-client-id>
 ```
 
 The backend CORS is configured to accept requests from the origin specified in `CORS_ORIGIN` (currently `http://localhost:3000`). Update backend `.env` if your frontend runs on a different port.
+
+## 15. Friends
+
+All endpoints require the user's Bearer token. The authenticated user ID is taken from that token.
+
+### Paginated friend and request lists
+
+All list/search calls below require the user's Bearer token. `limit` defaults to 20 and is capped at 50. The first request omits `cursor`; pass the returned `nextCursor` to fetch the next page. A `null` cursor means there are no more results.
+
+- `GET /api/friends?limit=20&cursor=<cursor>` returns a page of accepted friends.
+- `GET /api/friends?query=ada&limit=20&cursor=<cursor>` searches only accepted friends by username, exact user ID, or case-insensitive display name.
+- `GET /api/friends/requests?direction=incoming&limit=20&cursor=<cursor>` returns incoming requests.
+- `GET /api/friends/requests?direction=outgoing&limit=20&cursor=<cursor>` returns outgoing requests.
+- `GET /api/friends/users/search?query=ada&limit=20&cursor=<cursor>` discovers users who are not the authenticated user. This searches all users by username, exact ID, or display name; it is distinct from searching the friends list.
+
+Example friend page:
+
+```json
+{
+  "success": true,
+  "data": {
+    "friends": [{ "id": "...", "displayName": "Ada", "avatarId": "default", "isOnline": true }],
+    "nextCursor": "friendship_cuid_or_null"
+  }
+}
+```
+
+Search returns the same `friends` array and `nextCursor`. Request endpoints return `{ "requests": [{ "id": "...", "createdAt": "...", "user": { "id": "...", "username": "bola_22", "displayName": "Bola", "avatarId": "default" } }], "nextCursor": null }`. User discovery returns `{ "items": [{ "id": "...", "username": "chidi", "displayName": "Chidi", "avatarId": "default" }], "nextCursor": null }`. Only minimal public profile fields are returned.
+
+### Usernames
+
+Usernames are optional while existing users claim one. They are case-insensitive, normalized to lowercase, and must be 3–20 characters: start with a letter, contain only letters, numbers, and underscores, and end with a letter or number. Reserved names such as `admin`, `support`, and `api` are unavailable. Display names remain non-unique.
+
+- Check availability: `GET /api/auth/usernames/availability?username=naija_king7`. Authentication is optional. Response: `{ "success": true, "data": { "username": "naija_king7", "available": true } }`. If authenticated, the current user's own username is reported as available.
+- Claim or change a username: `PATCH /api/auth/profile` with `{ "username": "naija_king7" }`. This endpoint also accepts `displayName` and `avatarId`. A taken username returns `409 USERNAME_TAKEN`.
+- Read the current username from `GET /api/auth/me` or the profile update response. Friend and user search results include `username` (nullable until claimed).
+- Friend and user search match usernames and display names case-insensitively. The frontend can suggest usernames, check availability, then save the selected name through the profile endpoint.
+
+### Request lifecycle
+
+- `POST /api/friends/requests` with `{ "userId": "<target-user-id>" }` sends a request.
+- `POST /api/friends/requests/:id/accept` accepts an incoming request.
+- `POST /api/friends/requests/:id/decline` declines an incoming request.
+- `DELETE /api/friends/:userId` removes an accepted friendship. Removing an absent friendship succeeds.
+
+Sending a request to yourself returns `SELF_REQUEST`; an existing accepted friendship returns `ALREADY_FRIENDS`; duplicate pending requests return `REQUEST_PENDING`. Sending a request while the other user has a pending request automatically accepts that request. A declined pair may send a new request later. Request creation is limited to 20 attempts per user per hour.
+
+Connected clients may receive `friend-request-received` (`{ friendshipId, requesterId }`), `friend-request-updated` (`{ friendshipId, status }`), `friendship-removed` (`{ userId }`), `friend-online` (`{ userId }`), or `friend-offline` (`{ userId }`). Treat these as notifications and fetch the relevant paginated endpoint on reconnect. Presence reflects app socket connectivity, not active gameplay.
+
+### Room invites
+
+- `POST /api/rooms/:roomCode/invites` with `{ "inviteeId": "<friend-user-id>" }` sends an invite. Only the host can invite an accepted friend to a lobby room. A pending duplicate returns `409 INVITE_PENDING` with the existing `inviteId` in error details.
+- `GET /api/room-invites` returns the authenticated user's pending, unexpired invites for lobby rooms.
+- `POST /api/room-invites/:id/accept` accepts and joins the room. The response includes the joined room; the client should then connect through the existing `join-room` Socket.IO event to receive live room state.
+- `POST /api/room-invites/:id/decline` declines an invite.
+- `DELETE /api/room-invites/:id` lets the inviter cancel a pending invite.
+
+Invites expire after 24 hours. Expired or non-lobby room invites are marked expired by background cleanup and omitted from the inbox. Accepting rechecks friendship, invite state, expiry, room state, and capacity in a serializable transaction; a failed join leaves the invite pending. Room invite events are `room-invite-received` (`{ inviteId, roomCode, inviter, expiresAt }`) and `room-invite-updated` (`{ inviteId, status }`). They are best-effort notifications; fetch the REST inbox after reconnecting.

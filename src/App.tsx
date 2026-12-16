@@ -570,7 +570,7 @@ function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -16 }}
                 transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
-                className="flex-1 overflow-y-auto flex flex-col scrollbar-mobile-hidden"
+                className="min-h-0 flex-1 overflow-y-auto flex flex-col scrollbar-mobile-hidden"
               >
                 <ErrorBoundary>
                   {dockTab === 'friends' ? <FriendsScreen onRequestCountChange={setFriendRequestCount} />

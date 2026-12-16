@@ -120,11 +120,11 @@ export function LandingScreen() {
         >
           <div className="px-6 pt-6 pb-7">
             {/* School name header */}
-            <div className="text-center pb-3" style={{ borderBottom: '1.5px solid #c8b89a' }}>
+            {/* <div className="text-center pb-3" style={{ borderBottom: '1.5px solid #c8b89a' }}>
               <p className=" font-bold tracking-[0.25em] uppercase font-hand text-chalk-mark">
                 Naija Edition
               </p>
-            </div>
+            </div> */}
 
             {/* Logo */}
             <div className="flex justify-center">
@@ -512,7 +512,7 @@ export function ProfileOverlay({ onClose }: { onClose: () => void }) {
       <div className="flex-1 overflow-y-auto px-6 py-5 scrollbar-mobile-hidden">
         {/* Player card — exercise book style */}
         <div
-          className="rounded-2xl overflow-hidden mb-4"
+          className="rounded-2xl mb-4"
         >
           <div className="px-5 pt-5 pb-5">
             <div className="flex items-center gap-4">

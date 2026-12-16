@@ -5,6 +5,7 @@ import type {
   RoomSettings,
   RoundPhase,
   RoundResultsPayload,
+  AnswerContest,
   RoundValidationStatusPayload,
   PodiumEntry,
 } from '../types';
@@ -45,6 +46,8 @@ export interface GameStore {
     phase: RoundPhase;
     endsAt: number;
     summaryEndTimestamp?: number;
+    contestSubmissionEndTimestamp?: number;
+    summaryPhase?: RoundResultsPayload['summaryPhase'];
     graceEndsAt?: number;
     graceTriggeredBy?: string;
   } | null;
@@ -54,6 +57,10 @@ export interface GameStore {
 
   // Round results (full scoring breakdown from server)
   roundResults: RoundResultsPayload | null;
+  answerContests: AnswerContest[];
+  roundResultsFinal: boolean;
+  contestSubmissionPending: string | null;
+  voteSubmissionPending: string | null;
   roundValidationStatus: RoundValidationStatusPayload | null;
   onlineCount: number | null;
 
@@ -133,6 +140,10 @@ const initialState: Omit<GameStore,
   round: null,
   answers: {},
   roundResults: null,
+  answerContests: [],
+  roundResultsFinal: false,
+  contestSubmissionPending: null,
+  voteSubmissionPending: null,
   roundValidationStatus: null,
   onlineCount: null,
   previousRoundRanks: null,
@@ -177,7 +188,14 @@ export const useGameStore = create<GameStore>()(
 
       if (isNewRound) {
         // New round — clear answers (keep roundResults until UI transitions)
-        set({ round, answers: {} });
+        set({
+          round,
+          answers: {},
+          answerContests: [],
+          roundResultsFinal: false,
+          contestSubmissionPending: null,
+          voteSubmissionPending: null,
+        });
         const roomCode = get().room?.roomCode;
         if (roomCode) {
           persistenceLayer.clearAnswers(roomCode);

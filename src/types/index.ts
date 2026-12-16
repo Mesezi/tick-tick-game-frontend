@@ -31,6 +31,8 @@ export interface CurrentRound {
   categories: string[];
   endTimestamp: number | null; // absolute UTC ms
   summaryEndTimestamp?: number | null; // absolute UTC ms
+  contestSubmissionEndTimestamp?: number | null; // absolute UTC ms
+  summaryPhase?: RoundSummaryPhase;
   graceEndTimestamp: number | null;
   isLocked: boolean;
 }
@@ -42,6 +44,9 @@ export interface StateSnapshot {
   players: PlayerInfo[];
   currentRound: CurrentRound | null;
   myAnswers: Record<string, string>;
+  roundResults?: RoundResultsPayload | null;
+  answerContests?: AnswerContest[];
+  roundResultsFinal?: boolean;
 }
 
 export interface RoundStartPayload {
@@ -74,6 +79,7 @@ export interface AnswerResult {
   severity: 'exact_match' | 'minor_typo' | 'major_typo' | 'invalid';
   score: number;
   isDuplicate: boolean;
+  contestable?: boolean;
   reason?: string;
 }
 
@@ -95,6 +101,28 @@ export interface RoundResultsPayload {
   categories: string[];
   players: PlayerRoundResult[];
   summaryEndTimestamp: number;
+  contestSubmissionEndTimestamp: number;
+  summaryPhase: RoundSummaryPhase;
+  contests?: AnswerContest[];
+  isFinal: boolean;
+}
+
+export type RoundSummaryPhase = 'CONTEST_SUBMISSION' | 'CONTEST_VOTING' | 'FINALIZED';
+export type AnswerVerdict = 'exact_match' | 'minor_typo' | 'major_typo';
+export type ContestVote = 'agree' | 'disagree';
+export type AnswerContestStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED';
+
+export interface AnswerContest {
+  id: string;
+  playerId: string;
+  userId?: string;
+  category: string;
+  proposedVerdict: AnswerVerdict;
+  agreeVotes: number;
+  disagreeVotes: number;
+  status?: AnswerContestStatus;
+  myVote?: ContestVote | null;
+  hasVoted?: boolean;
 }
 
 export interface PodiumEntry {
@@ -171,6 +199,7 @@ export interface SocketErrorPayload {
   code: string;
   message: string;
   event?: string;
+  contestId?: string;
 }
 
 export interface ValidationErrorPayload {

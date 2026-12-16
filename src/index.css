@@ -14,13 +14,27 @@
 
 @media (min-width: 768px) {
   .scrollbar-mobile-hidden {
-    scrollbar-width: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #6b4423 rgba(139, 94, 60, 0.12);
     -ms-overflow-style: auto;
     overflow-x: hidden;
+    scrollbar-gutter: stable;
   }
 
   .scrollbar-mobile-hidden::-webkit-scrollbar {
-    display: initial;
+    display: block;
+    width: 8px;
+  }
+
+  .scrollbar-mobile-hidden::-webkit-scrollbar-track {
+    background: rgba(139, 94, 60, 0.12);
+    border-radius: 999px;
+  }
+
+  .scrollbar-mobile-hidden::-webkit-scrollbar-thumb {
+    background: #6b4423;
+    border: 2px solid #f5f0e8;
+    border-radius: 999px;
   }
 }
 
@@ -167,7 +181,6 @@
 }
 
 * {
-  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -220,7 +233,7 @@ textarea,
 
 @media (min-width: 640px) {
   .app-shell-frame {
-    height: 100dvh;
+    height: 95dvh;
   }
 }
 
@@ -478,9 +491,30 @@ h1, h2, h3 {
 }
 
 /* ── Reduced transparency ── */
+.contest-vote-scrim {
+  background: rgba(26, 18, 8, 0.58);
+  backdrop-filter: blur(8px) saturate(120%);
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .chalkboard { background-image: none; }
   .notebook-lines { background-image: none; }
+  .contest-vote-scrim {
+    background: rgba(26, 18, 8, 0.88);
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .contest-vote-scrim {
+    background: rgba(0, 0, 0, 0.84);
+    backdrop-filter: none;
+  }
+
+  .contest-vote-card {
+    border-color: #1a1208 !important;
+    border-width: 3px;
+  }
 }
 
 

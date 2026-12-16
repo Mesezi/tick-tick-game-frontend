@@ -72,6 +72,21 @@ Vite prints the local URL when the server starts.
 | `npm test` | Run the test suite once. |
 | `npm run generate-icons` | Generate PWA icons from the game logo. |
 
+## CI/CD
+
+GitHub Actions runs linting, tests, and a production build for every pull
+request and every push to `main`. The workflow is in
+[`/.github/workflows/ci.yml`](.github/workflows/ci.yml). To enforce these checks
+before merging, enable branch protection for `main` and mark the `validate`
+check as required.
+
+For deployments, connect this GitHub repository to Vercel in the Vercel project
+settings. Vercel then creates preview deployments for pull requests and
+production deployments for pushes to the production branch (`main` by default).
+Set `VITE_API_URL` in the Vercel project’s Environment Variables for Preview and
+Production to the corresponding backend URL. This value is bundled into the
+client app, so it must not contain secrets.
+
 ## PWA artwork
 
 PWA icons are generated from [`public/tick-tick-logo.png`](public/tick-tick-logo.png):
