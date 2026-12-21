@@ -10,6 +10,7 @@ import { playSound, playTimerTick } from '../audio/soundManager';
 import { AvatarDisplay } from '../components/AvatarDisplay';
 import { GameToast } from '../components/GameToast';
 import { apiClient } from '../api/client';
+import { VoiceChatWidget } from '../components/VoiceChatWidget';
 import type { GameToastVariant } from '../components/GameToast';
 import type { AnswerContest, AnswerVerdict, ContestVote, RoundResultsPayload } from '../types';
 
@@ -497,6 +498,19 @@ export function GameScreen() {
           votingEnabled={summaryCountdown > 0 && !isRoundFinal}
         />
       )}
+
+      {room && session && displayResults && round.phase === 'results' &&
+        (subPhase === 'results' || subPhase === 'rankings') && (
+          <VoiceChatWidget
+            key={`${room.roomCode}-${round.roundNumber}`}
+            roomCode={room.roomCode}
+            roundNumber={round.roundNumber}
+            players={room.players}
+            currentUserId={session.userId}
+            currentDisplayName={session.displayName}
+            currentAvatarId={session.avatarId}
+          />
+        )}
 
       {/* Exit confirmation overlay */}
       <AnimatePresence>
