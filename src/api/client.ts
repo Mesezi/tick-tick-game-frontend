@@ -345,6 +345,36 @@ class ApiClient {
     });
   }
 
+  async getVoiceToken(roomCode: string) {
+    const response = await this.request<{
+      success: boolean;
+      data?: {
+        url: string;
+        roomName: string;
+        token: string;
+        expiresInSeconds: number;
+      };
+    }>(`/api/rooms/${encodeURIComponent(roomCode)}/voice-token`, {
+      method: 'POST',
+    });
+    const data = response.data;
+    if (
+      !response.success ||
+      !data ||
+      typeof data.url !== 'string' ||
+      !data.url ||
+      typeof data.roomName !== 'string' ||
+      !data.roomName ||
+      typeof data.token !== 'string' ||
+      !data.token ||
+      !Number.isFinite(data.expiresInSeconds) ||
+      data.expiresInSeconds <= 0
+    ) {
+      throw new Error('The voice token response was invalid.');
+    }
+    return data;
+  }
+
   async quickMatch(displayName: string) {
     return this.request<{
       success: boolean;
